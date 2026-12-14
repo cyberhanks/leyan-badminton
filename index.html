@@ -25,10 +25,11 @@
     border: none; border-radius: 40px; background: #ffb703; color: #12263a; cursor: pointer;
     box-shadow: 0 4px 0 #c78400; }
   .btn-main:active { transform: translateY(3px); box-shadow: 0 1px 0 #c78400; }
-  #controls { display: flex; gap: 10px; margin-top: 12px; }
+  #controls { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; }
+  #controls .move { display: flex; gap: 10px; flex: 0 1 46%; }
   .ctl { flex: 1; height: 80px; font-size: 30px; font-weight: bold; border: none; border-radius: 16px;
     background: #2f4f6f; color: #fff; cursor: pointer; touch-action: none; box-shadow: 0 4px 0 #1b3148; }
-  .ctl.swing { flex: 1.5; background: #e63946; box-shadow: 0 4px 0 #9b1d27; font-size: 28px; }
+  .ctl.swing { flex: 0 1 38%; background: #e63946; box-shadow: 0 4px 0 #9b1d27; font-size: 28px; }
   .ctl.active, .ctl:active { transform: translateY(3px); box-shadow: 0 1px 0 #1b3148; filter: brightness(1.25); }
   #hint { text-align: center; font-size: 14px; color: #9fb7cc; margin-top: 10px; }
 </style>
@@ -46,9 +47,11 @@
     </div>
   </div>
   <div id="controls">
-    <button class="ctl" id="btnLeft" aria-label="向左">◀</button>
+    <div class="move">
+      <button class="ctl" id="btnLeft" aria-label="向左">◀</button>
+      <button class="ctl" id="btnRight" aria-label="向右">▶</button>
+    </div>
     <button class="ctl swing" id="btnSwing">🏸 揮拍</button>
-    <button class="ctl" id="btnRight" aria-label="向右">▶</button>
   </div>
   <div id="hint">電腦版：← → 鍵移動，空白鍵揮拍（也可以直接點球場揮拍）</div>
 </div>
