@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>樂衍盃羽球賽</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #12263a; color: #fff;
+    font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  #app { max-width: 920px; margin: 0 auto; padding: 10px; }
+  #stage { position: relative; width: 100%; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  canvas { display: block; width: 100%; height: auto; background: #87ceeb; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; padding: 16px;
+    background: rgba(10, 30, 50, .82); }
+  .overlay.hidden { display: none; }
+  .overlay h1 { margin: 0 0 4px; font-size: clamp(26px, 6vw, 46px); letter-spacing: 2px; }
+  .overlay .sub { margin: 0 0 10px; font-size: clamp(14px, 3.4vw, 20px); color: #ffd56b; }
+  .overlay .how { margin: 0 0 16px; font-size: clamp(14px, 3.4vw, 19px); line-height: 1.5; max-width: 560px; }
+  .overlay .big { font-size: clamp(30px, 8vw, 56px); font-weight: bold; margin: 4px 0 14px; }
+  .btn-main { font-size: clamp(20px, 5vw, 26px); font-weight: bold; padding: 14px 40px;
+    border: none; border-radius: 40px; background: #ffb703; color: #12263a; cursor: pointer;
+    box-shadow: 0 4px 0 #c78400; }
+  .btn-main:active { transform: translateY(3px); box-shadow: 0 1px 0 #c78400; }
+  #controls { display: flex; gap: 10px; margin-top: 12px; }
+  .ctl { flex: 1; height: 80px; font-size: 30px; font-weight: bold; border: none; border-radius: 16px;
+    background: #2f4f6f; color: #fff; cursor: pointer; touch-action: none; box-shadow: 0 4px 0 #1b3148; }
+  .ctl.swing { flex: 1.5; background: #e63946; box-shadow: 0 4px 0 #9b1d27; font-size: 28px; }
+  .ctl.active, .ctl:active { transform: translateY(3px); box-shadow: 0 1px 0 #1b3148; filter: brightness(1.25); }
+  #hint { text-align: center; font-size: 14px; color: #9fb7cc; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="c" width="1600" height="900"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="ovTitle"></h1>
+      <p class="sub" id="ovSub"></p>
+      <div class="big" id="ovBig"></div>
+      <p class="how" id="ovHow"></p>
+      <button class="btn-main" id="ovBtn"></button>
+    </div>
+  </div>
+  <div id="controls">
+    <button class="ctl" id="btnLeft" aria-label="向左">◀</button>
+    <button class="ctl swing" id="btnSwing">🏸 揮拍</button>
+    <button class="ctl" id="btnRight" aria-label="向右">▶</button>
+  </div>
+  <div id="hint">電腦版：← → 鍵移動，空白鍵揮拍（也可以直接點球場揮拍）</div>
+</div>
+
+<script>
+/* ===== 設定清單：要改文字、分數、難度，改這裡就好 ===== */
+const CONFIG = {
+  title: "樂衍盃羽球賽",
+  subtitle: "🏸 公司活動限定賽 🏸",
+  howTo: "左右移動接球，球靠近時按「揮拍」打回去。<br>先拿到 7 分就獲勝！",
+  winScore: 7,          // 先拿幾分獲勝
+  playerSpeed: 430,     // 你的移動速度
+  aiSpeed: 320,         // 電腦移動速度（越大越難）
+  aiMissChance: 0.12,   // 電腦揮空機率（越小越難）
+  reach: 88,            // 揮拍可以打到球的距離（越大越簡單）
+  gravity: 700,         // 球落下的速度
+  texts: {
+    start: "開始比賽",
+    again: "再玩一次",
+    you: "你",
+    ai: "電腦",
+    playerPoint: "你得分！🎉",
+    aiPoint: "電腦得分",
+    serveHint: "按「揮拍」發球",
+    aiServe: "電腦發球…",
+    nice: "好球！",
+    smash: "殺球！🔥",
+    win: "🏆 你贏了！",
+    lose: "差一點！電腦贏了",
+    winSub: "恭喜拿下樂衍盃冠軍！",
+    loseSub: "再來一場，扳回一城！"
+  },
+  colors: { player: "#2f80ed", ai: "#f2994a" }
+};
+/* ===================================================== */
+
+const W = 800, H = 450, GROUND = 400, NET_X = 400, NET_TOP = 290;
+const SWING_TIME = 0.22, SWING_CD = 0.32;
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+ctx.scale(canvas.width / W, canvas.height / H);
+
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist = (x1, y1, x2, y2) => Math.hypot(x1 - x2, y1 - y2);
+
+let g = {};
+const input = { left: false, right: false };
+
+function resetGame() {
+  g = {
+    state: "menu", ps: 0, as: 0,
+    px: 180, ax: 620,
+    sx: 0, sy: 0, vx: 0, vy: 0,
+    lastHitter: null, server: "player",
+    swingT: 0, swingCd: 0, aiSwingT: 0, aiTried: false,
+    timer: 0, floats: [], parts: [], flashColor: null, flashT: 0,
+    banner: "", bannerT: 0, rally: 0
+  };
+}
+
+/* ---------- 遊戲流程 ---------- */
+function startGame() {
+  resetGame();
+  $("overlay").classList.add("hidden");
+  setupServe();
+}
+
+function setupServe() {
+  g.state = "serve";
+  g.lastHitter = null;
+  g.aiTried = false;
+  g.rally = 0;
+  g.timer = 1.0;
+  g.vx = g.vy = 0;
+}
+
+function pointTo(who) {
+  if (g.state !== "rally") return;
+  if (who === "player") { g.ps++; g.flashColor = "rgba(60,220,120,"; g.banner = CONFIG.texts.playerPoint; }
+  else { g.as++; g.flashColor = "rgba(230,60,70,"; g.banner = CONFIG.texts.aiPoint; }
+  g.flashT = 0.6; g.bannerT = 1.3;
+  g.server = who;
+  g.state = "pause";
+  g.timer = 1.4;
+}
+
+function endGame() {
+  g.state = "over";
+  const win = g.ps > g.as;
+  $("ovTitle").textContent = win ? CONFIG.texts.win : CONFIG.texts.lose;
+  $("ovSub").textContent = win ? CONFIG.texts.winSub : CONFIG.texts.loseSub;
+  $("ovBig").textContent = `${CONFIG.texts.you} ${g.ps} : ${g.as} ${CONFIG.texts.ai}`;
+  $("ovBig").style.display = "block";
+  $("ovHow").innerHTML = "";
+  $("ovBtn").textContent = CONFIG.texts.again;
+  $("overlay").classList.remove("hidden");
+}
+
+/* 計算打出去的球路：從 (x0,y0) 在 T 秒後落在 targetX，並確保過網 */
+function setShot(x0, y0, targetX, T) {
+  const G = CONFIG.gravity;
+  for (let i = 0; i < 20; i++) {
+    const vx = (targetX - x0) / T;
+    const vy = (GROUND - y0 - 0.5 * G * T * T) / T;
+    const tn = (NET_X - x0) / vx;
+    const yn = y0 + vy * tn + 0.5 * G * tn * tn;
+    if (tn <= 0 || yn < NET_TOP - 22 || T >= 1.85) { g.vx = vx; g.vy = vy; return; }
+    T += 0.08;
+  }
+}
+
+function hitBy(who) {
+  const high = g.sy < GROUND - 170 && g.state === "rally";
+  const smash = high && Math.random() < (who === "player" ? 1 : 0.5);
+  if (who === "player") {
+    const tx = smash ? rand(600, 770) : rand(470, 770);
+    setShot(g.sx, g.sy, tx, smash ? rand(0.55, 0.7) : rand(0.95, 1.4));
+  } else {
+    const tx = smash ? rand(40, 250) : rand(40, 340);
+    setShot(g.sx, g.sy, tx, smash ? rand(0.65, 0.8) : rand(1.0, 1.45));
+    g.aiSwingT = SWING_TIME;
+  }
+  g.lastHitter = who;
+  g.aiTried = false;
+  g.state = "rally";
+  g.rally++;
+  if (who === "player") {
+    g.floats.push({ x: g.sx, y: g.sy - 20, t: 0.9, text: smash ? CONFIG.texts.smash : CONFIG.texts.nice });
+  }
+  for (let i = 0; i < 10; i++) {
+    g.parts.push({ x: g.sx, y: g.sy, vx: rand(-160, 160), vy: rand(-160, 160), t: 0.4 });
+  }
+}
+
+function swing() {
+  if (g.state === "menu" || g.state === "over") return;
+  if (g.swingCd > 0) return;
+  g.swingT = SWING_TIME;
+  g.swingCd = SWING_CD;
+  if (g.state === "serve" && g.server === "player") hitBy("player");
+}
+
+/* 球在 (GROUND-95) 高度時會在哪個 x —— 給電腦預判用 */
+function predictX() {
+  const G = CONFIG.gravity, hitY = GROUND - 95;
+  const a = 0.5 * G, b = g.vy, c = g.sy - hitY;
+  const disc = b * b - 4 * a * c;
+  const t = disc < 0 ? 0 : (-b + Math.sqrt(disc)) / (2 * a);
+  return g.sx + g.vx * Math.max(0, t);
+}
+
+/* ---------- 每一幀更新 ---------- */
+function update(dt) {
+  // 特效
+  g.floats.forEach(f => { f.t -= dt; f.y -= 40 * dt; });
+  g.floats = g.floats.filter(f => f.t > 0);
+  g.parts.forEach(p => { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; });
+  g.parts = g.parts.filter(p => p.t > 0);
+  g.flashT = Math.max(0, g.flashT - dt);
+  g.bannerT = Math.max(0, g.bannerT - dt);
+  g.swingT = Math.max(0, g.swingT - dt);
+  g.swingCd = Math.max(0, g.swingCd - dt);
+  g.aiSwingT = Math.max(0, g.aiSwingT - dt);
+
+  if (g.state === "menu" || g.state === "over") return;
+
+  // 玩家移動
+  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  g.px = clamp(g.px + dir * CONFIG.playerSpeed * dt, 40, 365);
+
+  if (g.state === "serve") {
+    if (g.server === "player") {
+      g.sx = g.px + 30; g.sy = GROUND - 100;
+      moveAI(620, dt);
+    } else {
+      g.sx = g.ax - 30; g.sy = GROUND - 100;
+      g.timer -= dt;
+      if (g.timer <= 0) hitBy("ai");
+    }
+    return;
+  }
+
+  if (g.state === "pause") {
+    moveAI(620, dt);
+    g.timer -= dt;
+    if (g.timer <= 0) {
+      if (g.ps >= CONFIG.winScore || g.as >= CONFIG.winScore) endGame();
+      else setupServe();
+    }
+    return;
+  }
+
+  // 球的移動（rally）
+  const prevX = g.sx;
+  g.vy += CONFIG.gravity * dt;
+  g.sx += g.vx * dt;
+  g.sy += g.vy * dt;
+
+  // 掛網
+  if ((prevX - NET_X) * (g.sx - NET_X) <= 0 && prevX !== g.sx && g.sy > NET_TOP) {
+    g.sx = prevX;
+    g.vx = -g.vx * 0.15;
+  }
+  // 出界牆（保險）
+  if (g.sx < 4) { g.sx = 4; g.vx = 0; }
+  if (g.sx > W - 4) { g.sx = W - 4; g.vx = 0; }
+
+  // 落地
+  if (g.sy >= GROUND) {
+    g.sy = GROUND;
+    pointTo(g.sx < NET_X ? "ai" : "player");
+    return;
+  }
+
+  // 玩家擊球
+  if (g.swingT > 0 && g.lastHitter !== "player" && g.sx < NET_X &&
+      dist(g.px + 25, GROUND - 95, g.sx, g.sy) < CONFIG.reach) {
+    hitBy("player");
+    return;
+  }
+
+  // 電腦
+  if (g.lastHitter === "player" && g.vx > 0) moveAI(predictX() + 25, dt);
+  else if (g.lastHitter === "player") moveAI(620, dt);
+  else moveAI(620, dt);
+
+  if (g.lastHitter !== "ai" && g.sx > NET_X && !g.aiTried &&
+      dist(g.ax - 25, GROUND - 95, g.sx, g.sy) < CONFIG.reach * 0.8) {
+    g.aiTried = true;
+    const miss = CONFIG.aiMissChance + Math.min(0.15, g.rally * 0.01);
+    if (Math.random() < miss) g.aiSwingT = SWING_TIME;   // 揮空
+    else hitBy("ai");
+  }
+}
+
+function moveAI(targetX, dt) {
+  targetX = clamp(targetX, 435, 765);
+  const d = targetX - g.ax;
+  const step = CONFIG.aiSpeed * dt;
+  g.ax += Math.abs(d) < step ? d : Math.sign(d) * step;
+}
+
+/* ---------- 畫面 ---------- */
+function draw() {
+  // 天空 / 體育館牆
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
+  sky.addColorStop(0, "#1d3557"); sky.addColorStop(1, "#457b9d");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  // 看台燈
+  ctx.fillStyle = "rgba(255,255,255,.08)";
+  for (let i = 0; i < 8; i++) ctx.fillRect(30 + i * 100, 20, 50, 8);
+  // 橫幅
+  ctx.fillStyle = "rgba(255,183,3,.9)";
+  ctx.fillRect(250, 45, 300, 34);
+  ctx.fillStyle = "#12263a"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText(CONFIG.title, 400, 69);
+
+  // 地板
+  ctx.fillStyle = "#2e8b57"; ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.fillStyle = "#c98a4b"; ctx.fillRect(0, GROUND + 22, W, H - GROUND - 22);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(15, GROUND + 1); ctx.lineTo(W - 15, GROUND + 1); ctx.stroke();
+  [15, 140, 660, W - 15].forEach(x => { ctx.beginPath(); ctx.moveTo(x, GROUND); ctx.lineTo(x, GROUND + 22); ctx.stroke(); });
+
+  // 得分閃光
+  if (g.flashT > 0 && g.flashColor) {
+    ctx.fillStyle = g.flashColor + (g.flashT * 0.5) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // 球網
+  ctx.fillStyle = "#ddd"; ctx.fillRect(NET_X - 3, NET_TOP, 6, GROUND - NET_TOP);
+  ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1;
+  for (let y = NET_TOP + 8; y < NET_TOP + 60; y += 8) {
+    ctx.beginPath(); ctx.moveTo(NET_X - 3, y); ctx.lineTo(NET_X + 3, y); ctx.stroke();
+  }
+  ctx.fillStyle = "#fff"; ctx.fillRect(NET_X - 5, NET_TOP - 3, 10, 6);
+
+  // 揮拍範圍提示（球進入範圍會變黃）
+  if (g.state === "rally" || g.state === "serve") {
+    const can = g.lastHitter !== "player" && g.sx < NET_X &&
+      dist(g.px + 25, GROUND - 95, g.sx, g.sy) < CONFIG.reach;
+    ctx.beginPath(); ctx.arc(g.px + 25, GROUND - 95, CONFIG.reach, 0, Math.PI * 2);
+    ctx.fillStyle = can ? "rgba(255,214,10,.28)" : "rgba(255,255,255,.07)";
+    ctx.fill();
+    ctx.strokeStyle = can ? "rgba(255,214,10,.9)" : "rgba(255,255,255,.18)";
+    ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  drawPlayer(g.px, CONFIG.colors.player, 1, g.swingT);
+  drawPlayer(g.ax, CONFIG.colors.ai, -1, g.aiSwingT);
+
+  // 羽球
+  if (g.state !== "menu" && g.state !== "over") {
+    // 影子
+    ctx.fillStyle = "rgba(0,0,0,.25)";
+    ctx.beginPath(); ctx.ellipse(g.sx, GROUND + 4, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
+    drawShuttle(g.sx, g.sy, g.vx, g.vy);
+  }
+
+  // 粒子
+  g.parts.forEach(p => {
+    ctx.fillStyle = `rgba(255,230,120,${p.t / 0.4})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill();
+  });
+  // 飄字
+  ctx.textAlign = "center"; ctx.font = "bold 22px sans-serif";
+  g.floats.forEach(f => {
+    ctx.fillStyle = `rgba(255,240,120,${Math.min(1, f.t * 1.5)})`;
+    ctx.fillText(f.text, f.x, f.y);
+  });
+
+  // 記分板
+  if (g.state !== "menu") {
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    roundRect(300, 92, 200, 40, 10); ctx.fill();
+    ctx.font = "bold 24px sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = CONFIG.colors.player; ctx.fillText(`${CONFIG.texts.you} ${g.ps}`, 350, 121);
+    ctx.fillStyle = "#fff"; ctx.fillText(":", 400, 120);
+    ctx.fillStyle = CONFIG.colors.ai; ctx.fillText(`${g.as} ${CONFIG.texts.ai}`, 450, 121);
+  }
+
+  // 發球提示 / 得分橫幅
+  ctx.textAlign = "center";
+  if (g.state === "serve") {
+    ctx.font = "bold 26px sans-serif"; ctx.fillStyle = "#fff";
+    ctx.fillText(g.server === "player" ? CONFIG.texts.serveHint : CONFIG.texts.aiServe, 400, 180);
+  }
+  if (g.bannerT > 0) {
+    ctx.font = "bold 40px sans-serif";
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, g.bannerT * 2)})`;
+    ctx.fillText(g.banner, 400, 200);
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function drawPlayer(x, color, facing, swingT) {
+  ctx.save();
+  ctx.translate(x, GROUND);
+  ctx.scale(facing, 1);
+  // 影子
+  ctx.fillStyle = "rgba(0,0,0,.25)";
+  ctx.beginPath(); ctx.ellipse(0, 3, 24, 5, 0, 0, Math.PI * 2); ctx.fill();
+  // 腿
+  ctx.strokeStyle = "#333"; ctx.lineWidth = 7; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-6, -40); ctx.lineTo(-10, -2); ctx.moveTo(6, -40); ctx.lineTo(10, -2); ctx.stroke();
+  // 身體
+  ctx.fillStyle = color;
+  roundRect(-14, -86, 28, 50, 8); ctx.fill();
+  // 頭
+  ctx.fillStyle = "#f1c27d";
+  ctx.beginPath(); ctx.arc(0, -100, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#333";
+  ctx.beginPath(); ctx.arc(0, -104, 14, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = "#222"; ctx.beginPath(); ctx.arc(6, -100, 2, 0, Math.PI * 2); ctx.fill();
+  // 手臂 + 球拍
+  const p = swingT > 0 ? 1 - swingT / SWING_TIME : 0;
+  const ang = -1.9 + p * 2.3;
+  ctx.translate(8, -78);
+  ctx.rotate(ang);
+  ctx.strokeStyle = "#f1c27d"; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(24, 0); ctx.stroke();
+  ctx.strokeStyle = "#555"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(24, 0); ctx.lineTo(42, 0); ctx.stroke();
+  ctx.strokeStyle = p > 0 ? "#ffd60a" : "#eee"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(56, 0, 14, 11, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1;
+  for (let i = -8; i <= 8; i += 4) { ctx.beginPath(); ctx.moveTo(56 + i, -10); ctx.lineTo(56 + i, 10); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawShuttle(x, y, vx, vy) {
+  ctx.save();
+  ctx.translate(x, y);
+  const a = (vx === 0 && vy === 0) ? Math.PI / 2 : Math.atan2(vy, vx);
+  ctx.rotate(a);
+  // 羽毛（在球頭後方）
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-18, -9); ctx.lineTo(-18, 9); ctx.lineTo(0, 4); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#bbb"; ctx.lineWidth = 1; ctx.stroke();
+  // 球頭
+  ctx.fillStyle = "#e63946";
+  ctx.beginPath(); ctx.arc(2, 0, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------- 操作 ---------- */
+function bindHold(id, key) {
+  const el = $(id);
+  const on = e => { e.preventDefault(); input[key] = true; el.classList.add("active"); };
+  const off = e => { input[key] = false; el.classList.remove("active"); };
+  el.addEventListener("pointerdown", on);
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, off));
+  el.addEventListener("contextmenu", e => e.preventDefault());
+}
+bindHold("btnLeft", "left");
+bindHold("btnRight", "right");
+$("btnSwing").addEventListener("pointerdown", e => {
+  e.preventDefault(); swing();
+  $("btnSwing").classList.add("active");
+  setTimeout(() => $("btnSwing").classList.remove("active"), 150);
+});
+canvas.addEventListener("pointerdown", e => { e.preventDefault(); swing(); });
+
+window.addEventListener("keydown", e => {
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", " ", "Spacebar"].includes(e.key)) e.preventDefault();
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") input.left = true;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") input.right = true;
+  if ((e.key === " " || e.key === "ArrowUp" || e.key === "j" || e.key === "J") && !e.repeat) swing();
+  if (e.key === "Enter" && (g.state === "menu" || g.state === "over")) startGame();
+});
+window.addEventListener("keyup", e => {
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") input.left = false;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") input.right = false;
+});
+window.addEventListener("blur", () => { input.left = input.right = false; });
+
+$("ovBtn").addEventListener("click", startGame);
+
+/* ---------- 開始畫面 ---------- */
+resetGame();
+$("ovTitle").textContent = CONFIG.title;
+$("ovSub").textContent = CONFIG.subtitle;
+$("ovBig").style.display = "none";
+$("ovHow").innerHTML = CONFIG.howTo;
+$("ovBtn").textContent = CONFIG.texts.start;
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
